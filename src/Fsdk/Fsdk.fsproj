@@ -3,6 +3,9 @@
   <PropertyGroup>
     <TargetFramework>netstandard2.0</TargetFramework>
 
+    <!-- Mono's F# compiler needs uncompressed F# signature data to consume the NuGet DLL. -->
+    <OtherFlags>$(OtherFlags) --compressmetadata-</OtherFlags>
+
     <PackageOutputPath>./nupkg</PackageOutputPath>
     <PackageLicenseFile>LICENCE.txt</PackageLicenseFile>
     <RepositoryUrl>https://github.com/nblockchain/fsx.git</RepositoryUrl>
