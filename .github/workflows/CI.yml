@@ -34,12 +34,34 @@ jobs:
       - name: ownership workaround
         run: git config --global --add safe.directory '*'
 
-      - name: Locate the SDK 10 installation so both SDKs share a dotnet host
-        run: echo "DOTNET_INSTALL_DIR=$(dirname "$(readlink -f "$(command -v dotnet)")")" >> "$GITHUB_ENV"
+      - name: Set package version
+        shell: bash
+        run: |
+          version="$GITHUB_REF_NAME"
+          if [ "$GITHUB_REF_TYPE" != tag ]; then
+            source ./version.config
+            if [ -z "$BaseVersion" ]; then
+              echo "Missing BaseVersion in version.config" >&2
+              exit 1
+            fi
+            if git show-ref --verify --quiet "refs/tags/$BaseVersion"; then
+              echo "Tag $BaseVersion already exists. Bump BaseVersion in version.config." >&2
+              exit 1
+            fi
+            version=$(dotnet fsi Tools/nugetPush.fsx --output-version "$BaseVersion")
+          fi
+          echo "PACKAGE_VERSION=$version" >> "$GITHUB_ENV"
+      - name: Pack tools with SDK 10
+        run: |
+          for tool in fsxc fsx; do
+            dotnet pack "src/$tool/$tool.fsproj" --configuration Release --output artifacts -p:PackageVersion="$PACKAGE_VERSION"
+          done
       - uses: actions/setup-dotnet@v5
         with:
           global-json-file: src/Fsdk/global.json
-      - run: dotnet fsi scripts/pack.fsx
+      - name: Pack Fsdk with its pinned SDK
+        working-directory: src/Fsdk
+        run: dotnet pack Fsdk.fsproj --configuration Release --output ../../artifacts -p:PackageVersion="$PACKAGE_VERSION"
       - uses: actions/upload-artifact@v4
         with:
           name: nuget-packages
