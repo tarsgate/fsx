@@ -34,6 +34,10 @@ jobs:
       - name: ownership workaround
         run: git config --global --add safe.directory '*'
 
+      # checkout@v1 uses a shallow fetch without tags; the prerelease guard needs them.
+      - name: Fetch release tags
+        run: git fetch --tags --force origin
+
       - name: Set package version
         shell: bash
         run: |
