@@ -54,23 +54,11 @@ let fullVersion =
                 versionConfigFile.Name
                 baseVersionTokenString
         | Some baseVersion ->
-            let procResult =
-                Process.Execute(
-                    {
-                        Command = "git"
-                        Arguments = sprintf "tag %s" baseVersion
-                    },
-                    Echo.Off
-                )
-
-            match procResult.Result with
-            | ProcessResultState.Error _ ->
+            if Git.DoesTagExist baseVersion then
                 failwithf
-                    "Shouldn't use %s as BaseVersion (in %s) if tag %s already exists (for pushing prereleases)"
+                    "Tag %s already exists. Bump BaseVersion in %s before packing a new prerelease."
                     baseVersion
                     versionConfigFileName
-                    baseVersion
-            | _ -> ()
 
             let fullVersion =
                 Fsdk.Network.GetNugetPrereleaseVersionFromBaseVersion
