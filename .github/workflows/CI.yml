@@ -12,7 +12,7 @@ on:
 
 jobs:
 
-  publish:
+  pack:
 
     needs:
     - sanity-check
@@ -20,8 +20,6 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: "ubuntu:26.04"
-    env:
-      NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
     steps:
       - uses: actions/checkout@v1
       - name: install sudo
@@ -36,8 +34,90 @@ jobs:
       - name: ownership workaround
         run: git config --global --add safe.directory '*'
 
-      - name: Publish nuget packages
-        run: dotnet fsi scripts/publish.fsx
+      # checkout@v1 uses a shallow fetch without tags; the prerelease guard needs them.
+      - name: Fetch release tags
+        run: git fetch --tags --force origin
+
+      - name: Set package version
+        shell: bash
+        run: |
+          version="$GITHUB_REF_NAME"
+          if [ "$GITHUB_REF_TYPE" != tag ]; then
+            source ./version.config
+            if [ -z "$BaseVersion" ]; then
+              echo "Missing BaseVersion in version.config" >&2
+              exit 1
+            fi
+            if git show-ref --verify --quiet "refs/tags/$BaseVersion"; then
+              echo "Tag $BaseVersion already exists. Bump BaseVersion in version.config." >&2
+              exit 1
+            fi
+            version=$(dotnet fsi Tools/nugetPush.fsx --output-version "$BaseVersion")
+          fi
+          echo "PACKAGE_VERSION=$version" >> "$GITHUB_ENV"
+      - name: Pack tools with SDK 10
+        run: |
+          for tool in fsxc fsx; do
+            dotnet pack "src/$tool/$tool.fsproj" --configuration Release --output artifacts -p:PackageVersion="$PACKAGE_VERSION"
+          done
+      - name: Install curl (dependency of setup-dotnet)
+        run: sudo apt install --yes curl
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: src/Fsdk/global.json
+      - name: Pack Fsdk with its pinned SDK
+        working-directory: src/Fsdk
+        run: dotnet pack Fsdk.fsproj --configuration Release --output ../../artifacts -p:PackageVersion="$PACKAGE_VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nuget-packages
+          path: artifacts/*.nupkg
+          if-no-files-found: error
+
+  check_stock_fsharp:
+    needs:
+    - pack
+
+    runs-on: ubuntu-latest
+    container:
+      image: "ubuntu:24.04"
+    steps:
+      - uses: actions/checkout@v1
+      - uses: actions/download-artifact@v4
+        with:
+          name: nuget-packages
+          path: artifacts
+      - name: Smoke test the packed Fsdk DLL with Ubuntu's F# 4.0 compiler
+        run: |
+          apt update && DEBIAN_FRONTEND=noninteractive apt install --yes fsharp unzip
+          sh scripts/CI/check-fsdk-package.sh artifacts/Fsdk.*.nupkg
+
+  publish:
+    needs:
+    - check_stock_fsharp
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref_type == 'tag')
+
+    runs-on: ubuntu-latest
+    container:
+      image: "ubuntu:26.04"
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: nuget-packages
+          path: artifacts
+      - name: Publish checked packages
+        env:
+          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+        run: |
+          if [ -z "$NUGET_API_KEY" ]; then
+            echo 'NUGET_API_KEY not set; skipping publish.'
+            exit 0
+          fi
+          apt update && apt install --yes sudo
+          sudo DEBIAN_FRONTEND=noninteractive apt install --yes dotnet10
+          for package in artifacts/*.nupkg; do
+            dotnet nuget push "$package" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json
+          done
 
   sanity-check:
     needs:
